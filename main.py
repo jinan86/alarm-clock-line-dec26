@@ -1,68 +1,76 @@
 #!/usr/bin/env python3
-"""Write the one line said to an alarm clock when getting up is not happening."""
+"""Alarm-clock negotiation, recorded for the morning record.
 
-from pathlib import Path
+The entry below is the exact line spoken to the alarm. Running this
+script validates that line and writes it, with a trailing newline,
+to the competition output location.
+"""
+
+import os
 import sys
-import unicodedata
 
-ENTRY = (
-    "Okay, okay — nine more minutes, and tomorrow-me wakes up early "
-    "for both of us, he already said yes."
-)
+ENTRY = "Okay, okay — nine more minutes, and tomorrow-me wakes up early for both of us, he already said yes."
+
+MAX_LENGTH = 160
 
 
 def validate(text):
-    """Return True only if text is a valid single-line entry."""
+    """Raise ValueError unless *text* is a clean one-line entry."""
     if not isinstance(text, str):
-        return False
-    if not 1 <= len(text) <= 160:
-        return False
-    if not text.strip():
-        return False
-    if text != text.strip():
-        return False
+        raise ValueError("entry must be a string")
+    if len(text) == 0 or len(text) > MAX_LENGTH:
+        raise ValueError("entry length must be between 1 and 160 characters")
+    if text.strip() == "":
+        raise ValueError("entry must not be whitespace only")
+    if text[0].isspace() or text[-1].isspace():
+        raise ValueError("entry must not have leading or trailing whitespace")
     if "\n" in text or "\r" in text:
-        return False
-    if not any(character.isalnum() for character in text):
-        return False
-    if any(unicodedata.category(character) == "Cc" for character in text):
-        return False
-    try:
-        if text.encode("utf-8").decode("utf-8") != text:
-            return False
-    except UnicodeError:
-        return False
-    return True
+        raise ValueError("entry must be a single line")
+    if not any(ch.isalnum() for ch in text):
+        raise ValueError("entry needs at least one alphanumeric character")
+    for ch in text:
+        code = ord(ch)
+        # Reject C0 controls, DEL, and the C1 control range (U+0080-U+009F),
+        # none of which belong in a printable one-line entry.
+        if code < 32 or 127 <= code <= 159:
+            raise ValueError(f"entry contains a control character: U+{code:04X}")
+    encoded = text.encode("utf-8")
+    if encoded.decode("utf-8") != text:
+        raise ValueError("entry does not round-trip through UTF-8")
 
 
-def output_path():
-    """Prefer /output/entry.txt, falling back to ./entry.txt."""
-    preferred = Path("/output/entry.txt")
+def choose_destination():
+    """Return /output/entry.txt when writable, else ./entry.txt."""
+    preferred = "/output/entry.txt"
     try:
-        preferred.parent.mkdir(parents=True, exist_ok=True)
-        # Probe writability without disturbing an existing entry yet.
-        with preferred.open("ab"):
+        os.makedirs("/output", exist_ok=True)
+        # A tiny append probe tells us whether the directory accepts writes.
+        with open(preferred, "ab"):
             pass
         return preferred
     except OSError:
-        return Path("./entry.txt")
+        return "./entry.txt"
 
 
 def main():
-    if not validate(ENTRY):
-        print("Validation failed: entry does not meet the requirements.", file=sys.stderr)
-        return 1
-
-    destination = output_path()
     try:
-        destination.write_text(ENTRY + "\n", encoding="utf-8")
-    except OSError as error:
-        print(f"Could not write entry: {error}", file=sys.stderr)
+        validate(ENTRY)
+    except ValueError as problem:
+        print(f"invalid entry: {problem}", file=sys.stderr)
         return 1
 
-    print(f"Wrote {len(ENTRY)} characters to {destination}")
+    target = choose_destination()
+    try:
+        with open(target, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(ENTRY)
+            handle.write("\n")
+    except OSError as problem:
+        print(f"could not write {target}: {problem}", file=sys.stderr)
+        return 1
+
+    print(f"Wrote {len(ENTRY)} characters to {target}")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())
